@@ -1,4 +1,7 @@
 #pragma once
 
+#include <stdbool.h>
+
 void init_ultrasonic_sensors(void);
-void read_distances(float distances[4]);
+void ultrasonic_trigger(void);
+bool read_distances(float distances[4]);

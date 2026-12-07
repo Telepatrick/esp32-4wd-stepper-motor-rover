@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_adc/adc_oneshot.h"
@@ -22,9 +23,9 @@
 #define MEASURE_COUNT 4
 #define MEASURE_INTERVAL_MS 20
 
-#define METAL_THRESHOLD 30
+#define METAL_THRESHOLD 25
 
-#define METAL_CONFIRMATIONS 4
+#define METAL_CONFIRMATIONS 5
 #define METAL_WINDOW 5
 
 #define BASELINE_TRACKING_DIVIDER 64
@@ -37,12 +38,14 @@
 
 static adc_oneshot_unit_handle_t adc_handle;
 static portMUX_TYPE measure_mux = portMUX_INITIALIZER_UNLOCKED;
+static portMUX_TYPE state_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static QueueHandle_t target_queue = NULL;
 
 static int baseline = 0;
 static int current_adc = 0;
 static int current_difference = 0;
-
-static volatile bool metal_detected = false;
+static bool metal_detected = false;
 
 static void buzzer_on(void)
 {
@@ -137,7 +140,6 @@ static int measure_best(void)
         vTaskDelay(pdMS_TO_TICKS(MEASURE_INTERVAL_MS));
 
         int current = measure();
-
         if (current < adc) {
             adc = current;
         }
@@ -151,15 +153,18 @@ void metal_detector_calibrate(void)
     printf("Calibrating metal detector...\n");
 
     long sum = 0;
-
     for (int i = 0; i < BASELINE_SAMPLES; i++) {
         int adc = measure_best();
         sum += adc;
         vTaskDelay(pdMS_TO_TICKS(5));
     }
 
-    baseline = sum / BASELINE_SAMPLES;
-    printf("Baseline = %d. Calibration complete.\n", baseline);
+    int avg = (int)(sum / BASELINE_SAMPLES);
+    portENTER_CRITICAL(&state_mux);
+    baseline = avg;
+    portEXIT_CRITICAL(&state_mux);
+
+    printf("Baseline = %d. Calibration complete.\n", avg);
 }
 
 static void detector_task(void *pvParameters)
@@ -170,38 +175,57 @@ static void detector_task(void *pvParameters)
     uint8_t metal_history_index = 0;
     uint64_t buzzer_timer = 0;
     bool buzzer_on_state = false;
+    bool prev_detected = false;
 
     while (1) {
         int adc = measure_best();
-        current_adc = adc;
 
-        int difference = baseline - adc;
-        current_difference = difference;
+        portENTER_CRITICAL(&state_mux);
+        int local_base = baseline;
+        int difference = local_base - adc;
+        portEXIT_CRITICAL(&state_mux);
 
         bool metal_signal = difference >= METAL_THRESHOLD;
 
         metal_history[metal_history_index] = metal_signal ? 1 : 0;
-        metal_history_index++;
-
-        if (metal_history_index >= METAL_WINDOW) {
-            metal_history_index = 0;
-        }
+        metal_history_index = (metal_history_index + 1) % METAL_WINDOW;
 
         uint8_t confirmations = 0;
         for (int i = 0; i < METAL_WINDOW; i++) {
             confirmations += metal_history[i];
         }
 
-        metal_detected = confirmations >= METAL_CONFIRMATIONS;
+        bool detected = confirmations >= METAL_CONFIRMATIONS;
 
-        if (!metal_detected) {
-            baseline += (adc - baseline) / BASELINE_TRACKING_DIVIDER;
+        if (!detected) {
+            local_base += (adc - local_base) / BASELINE_TRACKING_DIVIDER;
+        }
+
+        portENTER_CRITICAL(&state_mux);
+        current_adc = adc;
+        current_difference = difference;
+        baseline = local_base;
+        metal_detected = detected;
+        portEXIT_CRITICAL(&state_mux);
+
+        if (detected != prev_detected && target_queue != NULL) {
+            metal_event_t evt = {
+                .detected = detected,
+                .difference = difference,
+                .adc = adc,
+                .baseline = local_base
+            };
+            xQueueSend(target_queue, &evt, 0);
         }
 
         uint64_t now_ms = esp_timer_get_time() / 1000;
 
-        if (metal_detected) {
-            if (buzzer_on_state) {
+        if (detected) {
+            if (!prev_detected) {
+                buzzer_on_state = true;
+                buzzer_timer = now_ms;
+                buzzer_on();
+            } else if (buzzer_on_state) {
                 if (now_ms - buzzer_timer >= BEEP_ON_MS) {
                     buzzer_on_state = false;
                     buzzer_timer = now_ms;
@@ -220,6 +244,7 @@ static void detector_task(void *pvParameters)
             buzzer_off();
         }
 
+        prev_detected = detected;
         vTaskDelay(pdMS_TO_TICKS(1));
     }
 }
@@ -231,29 +256,42 @@ void metal_detector_init(void)
     init_buzzer();
 }
 
-void metal_detector_start(void)
+void metal_detector_start(QueueHandle_t event_queue)
 {
+    target_queue = event_queue;
     vTaskDelay(pdMS_TO_TICKS(2000));
     metal_detector_calibrate();
-    xTaskCreate(detector_task, "metal_detector", 4096, NULL, 2, NULL);
+    xTaskCreate(detector_task, "metal_detector", 4096, NULL, 3, NULL);
 }
 
 bool metal_detector_is_detected(void)
 {
-    return metal_detected;
+    portENTER_CRITICAL(&state_mux);
+    bool val = metal_detected;
+    portEXIT_CRITICAL(&state_mux);
+    return val;
 }
 
 int metal_detector_get_adc(void)
 {
-    return current_adc;
+    portENTER_CRITICAL(&state_mux);
+    int val = current_adc;
+    portEXIT_CRITICAL(&state_mux);
+    return val;
 }
 
 int metal_detector_get_baseline(void)
 {
-    return baseline;
+    portENTER_CRITICAL(&state_mux);
+    int val = baseline;
+    portEXIT_CRITICAL(&state_mux);
+    return val;
 }
 
 int metal_detector_get_difference(void)
 {
-    return current_difference;
+    portENTER_CRITICAL(&state_mux);
+    int val = current_difference;
+    portEXIT_CRITICAL(&state_mux);
+    return val;
 }
