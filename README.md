@@ -7,6 +7,6 @@
 
 ## Принципова схема
 ![Rover schematic](assets/4WD%20Rover%20Revision%20A%20Schematic.png)
-[PDF-версія](assets/Захист%20проєкту%20-%20ESP32%204WD%20Rover.pdf)
+[PDF-версія](assets/4WD%20Rover%20Revision%20A%20Schematic.pdf)
 ## Рендер PCB
 ![pcb render](assets/4WD%20Rover%20Revision%20A%20PCB%20render.png)
