@@ -9,7 +9,7 @@
 #include "ultrasonic.h"
 #include "metal_detector.h"
 
-#define SAFE_DISTANCE_CM 13.0f
+#define SAFE_DISTANCE_CM 20.0f
 
 #define METAL_ALERT_STOP_MS 1500
 #define METAL_REVERSE_MS 16200
@@ -17,19 +17,22 @@
 #define METAL_MEMORY_MS 15000ULL 
 
 #define SONAR_CYCLE_MS 60
+#define SONAR_TIMEOUT_US 300000LL
 #define LOG_CYCLE_MS 250
 #define NAV_QUEUE_LEN 16
 
 typedef enum {
     NAV_EVT_SONAR_READY = 0,
-    NAV_EVT_METAL_STATE,
-    NAV_EVT_MANEUVER_TIMEOUT
+    NAV_EVT_METAL_STATE
 } nav_event_type_t;
 
 typedef struct {
     nav_event_type_t type;
     union {
-        float distances[4];
+        struct {
+            float distances[4];
+            int64_t sampled_at_us;
+        } sonar;
         metal_event_t metal;
     };
 } nav_event_t;
@@ -39,7 +42,8 @@ typedef enum {
     STATE_METAL_ALERT,
     STATE_METAL_REVERSE,
     STATE_METAL_TURN,
-    STATE_OBSTACLE_TURN
+    STATE_OBSTACLE_TURN,
+    STATE_STOPPED
 } rover_state_t;
 
 typedef enum {
@@ -51,28 +55,18 @@ typedef enum {
 
 static QueueHandle_t nav_queue = NULL;
 static QueueHandle_t metal_raw_queue = NULL;
-static esp_timer_handle_t maneuver_timer = NULL;
+static int64_t maneuver_deadline_us = 0;
 
-static rover_state_t current_state = STATE_FORWARD;
+static rover_state_t current_state = STATE_STOPPED;
 static float latest_distances[4] = {400.0f, 400.0f, 400.0f, 400.0f};
 
 static turn_dir_t last_metal_turn_dir = TURN_DIR_NONE;
 static uint64_t last_metal_clear_ms = 0;
 static uint8_t consecutive_metal_hits = 0;
 
-static void maneuver_timer_cb(void *arg)
-{
-    (void)arg;
-    nav_event_t evt = {
-        .type = NAV_EVT_MANEUVER_TIMEOUT
-    };
-    xQueueSend(nav_queue, &evt, 0);
-}
-
 static void start_maneuver_timer(uint32_t duration_ms)
 {
-    esp_timer_stop(maneuver_timer);
-    esp_timer_start_once(maneuver_timer, (uint64_t)duration_ms * 1000ULL);
+    maneuver_deadline_us = esp_timer_get_time() + (int64_t)duration_ms * 1000;
 }
 
 static bool any_obstacle(const float d[4])
@@ -97,15 +91,17 @@ static void sonar_task(void *pvParameters)
         nav_event_t evt = {
             .type = NAV_EVT_SONAR_READY
         };
-        read_distances(evt.distances);
-        xQueueSend(nav_queue, &evt, 0);
+        evt.sonar.sampled_at_us = esp_timer_get_time();
+        if (read_distances(evt.sonar.distances)) {
+            xQueueSend(nav_queue, &evt, 0);
+        }
 
         tick_count++;
         if ((tick_count * SONAR_CYCLE_MS) >= LOG_CYCLE_MS) {
             tick_count = 0;
             printf("[ST:%d] S1:%.1f S2:%.1f S3:%.1f S4:%.1f | MD_DIFF:%d\n",
                    current_state,
-                   evt.distances[0], evt.distances[1], evt.distances[2], evt.distances[3],
+                   evt.sonar.distances[0], evt.sonar.distances[1], evt.sonar.distances[2], evt.sonar.distances[3],
                    metal_detector_get_difference());
             fflush(stdout);
         }
@@ -142,27 +138,53 @@ static void navigation_task(void *pvParameters)
     (void)pvParameters;
     nav_event_t evt;
 
-    printf("System initialized. Moving forward\n");
-    fflush(stdout);
-    current_state = STATE_FORWARD;
-    forward();
+    int64_t last_sonar_us = 0;
 
     while (1) {
-        if (xQueueReceive(nav_queue, &evt, portMAX_DELAY) != pdTRUE) {
+        bool received = xQueueReceive(nav_queue, &evt,
+                                      pdMS_TO_TICKS(SONAR_CYCLE_MS)) == pdTRUE;
+        int64_t now_us = esp_timer_get_time();
+        if (current_state != STATE_STOPPED &&
+            now_us - last_sonar_us >= SONAR_TIMEOUT_US) {
+            stop_rover();
+            current_state = STATE_STOPPED;
+            maneuver_deadline_us = 0;
+            last_metal_turn_dir = TURN_DIR_NONE;
+            printf(">>> Sonar updates timed out. Rover stopped.\n");
             continue;
         }
 
-        if (evt.type == NAV_EVT_SONAR_READY) {
+        bool fresh_sonar = received && evt.type == NAV_EVT_SONAR_READY &&
+                           now_us - evt.sonar.sampled_at_us < SONAR_TIMEOUT_US;
+
+        if (fresh_sonar) {
+            last_sonar_us = evt.sonar.sampled_at_us;
             for (int i = 0; i < 4; i++) {
-                latest_distances[i] = evt.distances[i];
+                latest_distances[i] = evt.sonar.distances[i];
             }
         }
 
+        bool metal_detected = received && evt.type == NAV_EVT_METAL_STATE &&
+                              evt.metal.detected;
+        bool maneuver_expired = maneuver_deadline_us != 0 &&
+                                now_us >= maneuver_deadline_us;
+
         switch (current_state) {
+            case STATE_STOPPED:
+                if (fresh_sonar) {
+                    if (metal_detector_is_detected()) {
+                        enter_metal_alert(metal_detector_get_difference());
+                    } else if (!any_obstacle(latest_distances)) {
+                        forward();
+                        current_state = STATE_FORWARD;
+                    }
+                }
+                break;
+
             case STATE_FORWARD:
-                if (evt.type == NAV_EVT_METAL_STATE && evt.metal.detected) {
+                if (metal_detected) {
                     enter_metal_alert(evt.metal.difference);
-                } else if (evt.type == NAV_EVT_SONAR_READY && any_obstacle(latest_distances)) {
+                } else if (fresh_sonar && any_obstacle(latest_distances)) {
                     float left_min = (latest_distances[0] < latest_distances[1]) ? latest_distances[0] : latest_distances[1];
                     float right_min = (latest_distances[2] < latest_distances[3]) ? latest_distances[2] : latest_distances[3];
 
@@ -179,7 +201,7 @@ static void navigation_task(void *pvParameters)
                 break;
 
             case STATE_METAL_ALERT:
-                if (evt.type == NAV_EVT_MANEUVER_TIMEOUT) {
+                if (maneuver_expired) {
                     printf(">>> Reversing (~20 cm)...\n");
                     fflush(stdout);
                     backward();
@@ -189,7 +211,7 @@ static void navigation_task(void *pvParameters)
                 break;
 
             case STATE_METAL_REVERSE:
-                if (evt.type == NAV_EVT_MANEUVER_TIMEOUT) {
+                if (maneuver_expired) {
                     uint64_t now_ms = esp_timer_get_time() / 1000ULL;
                     bool same_object = (last_metal_turn_dir != TURN_DIR_NONE) &&
                                        ((now_ms - last_metal_clear_ms) < METAL_MEMORY_MS);
@@ -228,7 +250,8 @@ static void navigation_task(void *pvParameters)
                 break;
 
             case STATE_METAL_TURN:
-                if (evt.type == NAV_EVT_MANEUVER_TIMEOUT) {
+                if (maneuver_expired) {
+                    maneuver_deadline_us = 0;
                     last_metal_clear_ms = esp_timer_get_time() / 1000ULL;
                     printf(">>> Maneuver complete. Moving forward.\n");
                     fflush(stdout);
@@ -238,9 +261,9 @@ static void navigation_task(void *pvParameters)
                 break;
 
             case STATE_OBSTACLE_TURN:
-                if (evt.type == NAV_EVT_METAL_STATE && evt.metal.detected) {
+                if (metal_detected) {
                     enter_metal_alert(evt.metal.difference);
-                } else if (evt.type == NAV_EVT_SONAR_READY && !any_obstacle(latest_distances)) {
+                } else if (fresh_sonar && !any_obstacle(latest_distances)) {
                     printf(">>> Path is clear. Resuming forward motion.\n");
                     fflush(stdout);
                     forward();
@@ -255,12 +278,6 @@ void app_main(void)
 {
     nav_queue = xQueueCreate(NAV_QUEUE_LEN, sizeof(nav_event_t));
     metal_raw_queue = xQueueCreate(8, sizeof(metal_event_t));
-
-    esp_timer_create_args_t timer_args = {
-        .callback = maneuver_timer_cb,
-        .name = "maneuver_timer"
-    };
-    esp_timer_create(&timer_args, &maneuver_timer);
 
     init_motor_system();
     init_ultrasonic_sensors();
