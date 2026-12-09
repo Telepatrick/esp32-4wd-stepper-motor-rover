@@ -57,6 +57,12 @@ pio device monitor -e esp32dev_debug
 - [Матеріали захисту проєкту (PDF)](assets/%D0%97%D0%B0%D1%85%D0%B8%D1%81%D1%82%20%D0%BF%D1%80%D0%BE%D1%94%D0%BA%D1%82%D1%83%20-%20ESP32%204WD%20Rover.pdf).
 - Технічні описи компонентів [ESP32-WROOM-32E](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf), [DRV8825](https://www.ti.com/lit/ds/symlink/drv8825.pdf) і [US-100 (PDF)](https://cdn-learn.adafruit.com/assets/assets/000/122/944/original/ultrasonic-sonar-module-us-100.pdf).
 
+### Довідник API прошивки
+
+[Переглянути Doxygen онлайн-довідник API](https://telepatrick.github.io/esp32-4wd-stepper-motor-rover/)
+
+Для локального офлайн-перегляду розпакуйте `4WD-Rover-API-Docs.zip` із релізу, до якого його додано, й відкрийте `index.html`.
+
 ### Принципова схема Revision A
 
 ![Принципова схема плати Revision A](assets/4WD%20Rover%20Revision%20A%20Schematic.png)

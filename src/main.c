@@ -1,3 +1,12 @@
+/**
+ * @file
+ * @brief Starts the rover's FreeRTOS tasks and coordinates navigation.
+ *
+ * The navigation state machine consumes ultrasonic and metal detector events
+ * to control forward motion, obstacle avoidance, and recovery after detecting
+ * metal.
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
@@ -32,12 +41,18 @@ typedef enum {
     NAV_EVT_METAL_STATE
 } nav_event_type_t;
 
+/**
+ * @brief Event sent to the navigation task through its FreeRTOS queue.
+ *
+ * The type field selects the active payload: sonar distances or a change in
+ * the metal detector's confirmed state.
+ */
 typedef struct {
     nav_event_type_t type;
     union {
         struct {
             float distances[4];
-            int64_t sampled_at_us;
+            int64_t sampled_at_us; /**< Sample timestamp in microseconds, used to reject stale sonar readings. */
         } sonar;
         metal_event_t metal;
     };

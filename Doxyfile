@@ -1,0 +1,22 @@
+PROJECT_NAME           = "ESP32 4WD Stepper Motor Rover"
+PROJECT_BRIEF          = "Firmware API reference"
+OUTPUT_DIRECTORY       = .pio/doxygen
+OUTPUT_LANGUAGE        = English
+OPTIMIZE_OUTPUT_FOR_C  = YES
+
+INPUT                  = components/motor_control/include/motor_control.h \
+                         components/ultrasonic/include/ultrasonic.h \
+                         components/metal_detector/include/metal_detector.h \
+                         src/main.c
+STRIP_FROM_PATH        = .
+EXTRACT_ALL            = NO
+EXTRACT_STATIC         = NO
+SOURCE_BROWSER         = NO
+VERBATIM_HEADERS       = NO
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+WARN_AS_ERROR          = YES
+# Generate the main.c overview without requiring docs for its internal types.
+WARN_IF_UNDOCUMENTED   = NO
