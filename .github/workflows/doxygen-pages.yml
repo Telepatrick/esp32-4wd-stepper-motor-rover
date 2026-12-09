@@ -38,6 +38,7 @@ jobs:
 
       - name: Generate API reference
         run: |
+          mkdir -p .pio/doxygen
           doxygen Doxyfile
           test -s .pio/doxygen/html/index.html
 
