@@ -1,6 +1,5 @@
 #include "metal_detector.h"
 
-#include <stdio.h>
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -8,8 +7,16 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_adc/adc_oneshot.h"
+#ifdef ROVER_DEBUG_LOGS
+#define LOG_LOCAL_LEVEL ESP_LOG_INFO
+#else
+#define LOG_LOCAL_LEVEL ESP_LOG_NONE
+#endif
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_rom_sys.h"
+
+static const char *const TAG = "metal_detector";
 
 #define COIL_PIN GPIO_NUM_5
 #define SENSOR_PIN ADC_CHANNEL_3
@@ -150,7 +157,7 @@ static int measure_best(void)
 
 void metal_detector_calibrate(void)
 {
-    printf("Calibrating metal detector...\n");
+    ESP_LOGI(TAG, "Calibrating metal detector...");
 
     long sum = 0;
     for (int i = 0; i < BASELINE_SAMPLES; i++) {
@@ -164,7 +171,7 @@ void metal_detector_calibrate(void)
     baseline = avg;
     portEXIT_CRITICAL(&state_mux);
 
-    printf("Baseline = %d. Calibration complete.\n", avg);
+    ESP_LOGI(TAG, "Baseline = %d. Calibration complete.", avg);
 }
 
 static void detector_task(void *pvParameters)

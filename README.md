@@ -25,6 +25,13 @@ pio device monitor -e esp32dev
 
 Після завантаження натисніть **RESET** із відпущеною кнопкою **BOOT**. Швидкість монітора порту задана в [platformio.ini](platformio.ini) і становить 115200 бод. 
 
+Збірка `esp32dev` використовується за замовчуванням і вимикає журнали застосунку. Щоб переглянути покази датчиків, калібрування й події навігації, завантажте збірку `esp32dev_debug` і відкрийте монітор порту.
+
+```bash
+pio run -e esp32dev_debug -t upload
+pio device monitor -e esp32dev_debug
+```
+
 Для запуску в Wokwi після збирання відкрийте проєкт у VS Code і запустіть симуляцію з конфігурацією [wokwi.toml](wokwi.toml) та [diagram.json](diagram.json).
 
 ## Архітектура

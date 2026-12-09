@@ -1,13 +1,20 @@
-#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#ifdef ROVER_DEBUG_LOGS
+#define LOG_LOCAL_LEVEL ESP_LOG_INFO
+#else
+#define LOG_LOCAL_LEVEL ESP_LOG_NONE
+#endif
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "motor_control.h"
 #include "ultrasonic.h"
 #include "metal_detector.h"
+
+static const char *const TAG = "rover";
 
 #define SAFE_DISTANCE_CM 20.0f
 
@@ -18,7 +25,6 @@
 
 #define SONAR_CYCLE_MS 60
 #define SONAR_TIMEOUT_US 300000LL
-#define LOG_CYCLE_MS 250
 #define NAV_QUEUE_LEN 16
 
 typedef enum {
@@ -82,7 +88,6 @@ static bool any_obstacle(const float d[4])
 static void sonar_task(void *pvParameters)
 {
     (void)pvParameters;
-    uint32_t tick_count = 0;
 
     while (1) {
         ultrasonic_trigger();
@@ -94,16 +99,6 @@ static void sonar_task(void *pvParameters)
         evt.sonar.sampled_at_us = esp_timer_get_time();
         if (read_distances(evt.sonar.distances)) {
             xQueueSend(nav_queue, &evt, 0);
-        }
-
-        tick_count++;
-        if ((tick_count * SONAR_CYCLE_MS) >= LOG_CYCLE_MS) {
-            tick_count = 0;
-            printf("[ST:%d] S1:%.1f S2:%.1f S3:%.1f S4:%.1f | MD_DIFF:%d\n",
-                   current_state,
-                   evt.sonar.distances[0], evt.sonar.distances[1], evt.sonar.distances[2], evt.sonar.distances[3],
-                   metal_detector_get_difference());
-            fflush(stdout);
         }
     }
 }
@@ -126,9 +121,8 @@ static void metal_bridge_task(void *pvParameters)
 
 static void enter_metal_alert(int diff)
 {
-    printf(">>> METAL DETECTED! (DIFF: %d) Alert 1.5s...\n", diff);
-    fflush(stdout);
     stop_rover();
+    ESP_LOGI(TAG, "Metal detected (diff: %d), holding for %d ms", diff, METAL_ALERT_STOP_MS);
     current_state = STATE_METAL_ALERT;
     start_maneuver_timer(METAL_ALERT_STOP_MS);
 }
@@ -139,6 +133,10 @@ static void navigation_task(void *pvParameters)
     nav_event_t evt;
 
     int64_t last_sonar_us = 0;
+#ifdef ROVER_DEBUG_LOGS
+    const int64_t log_interval_us = 250000;
+    int64_t last_log_us = 0;
+#endif
 
     while (1) {
         bool received = xQueueReceive(nav_queue, &evt,
@@ -150,7 +148,7 @@ static void navigation_task(void *pvParameters)
             current_state = STATE_STOPPED;
             maneuver_deadline_us = 0;
             last_metal_turn_dir = TURN_DIR_NONE;
-            printf(">>> Sonar updates timed out. Rover stopped.\n");
+            ESP_LOGW(TAG, "Sonar updates timed out. Rover stopped.");
             continue;
         }
 
@@ -162,6 +160,16 @@ static void navigation_task(void *pvParameters)
             for (int i = 0; i < 4; i++) {
                 latest_distances[i] = evt.sonar.distances[i];
             }
+#ifdef ROVER_DEBUG_LOGS
+            if (last_sonar_us - last_log_us >= log_interval_us) {
+                last_log_us = last_sonar_us;
+                ESP_LOGI(TAG, "[ST:%d] S1:%.1f S2:%.1f S3:%.1f S4:%.1f | MD_DIFF:%d",
+                         current_state,
+                         latest_distances[0], latest_distances[1],
+                         latest_distances[2], latest_distances[3],
+                         metal_detector_get_difference());
+            }
+#endif
         }
 
         bool metal_detected = received && evt.type == NAV_EVT_METAL_STATE &&
@@ -189,21 +197,19 @@ static void navigation_task(void *pvParameters)
                     float right_min = (latest_distances[2] < latest_distances[3]) ? latest_distances[2] : latest_distances[3];
 
                     if (left_min < right_min) {
-                        printf(">>> Obstacle on the LEFT! Turning RIGHT...\n");
+                        ESP_LOGI(TAG, "Obstacle on the LEFT! Turning RIGHT...");
                         turn_right();
                     } else {
-                        printf(">>> Obstacle on the RIGHT! Turning LEFT...\n");
+                        ESP_LOGI(TAG, "Obstacle on the RIGHT! Turning LEFT...");
                         turn_left();
                     }
-                    fflush(stdout);
                     current_state = STATE_OBSTACLE_TURN;
                 }
                 break;
 
             case STATE_METAL_ALERT:
                 if (maneuver_expired) {
-                    printf(">>> Reversing (~20 cm)...\n");
-                    fflush(stdout);
+                    ESP_LOGI(TAG, "Reversing (~20 cm)...");
                     backward();
                     current_state = STATE_METAL_REVERSE;
                     start_maneuver_timer(METAL_REVERSE_MS);
@@ -221,9 +227,9 @@ static void navigation_task(void *pvParameters)
                     if (same_object) {
                         chosen_dir = last_metal_turn_dir;
                         consecutive_metal_hits++;
-                        printf(">>> Same metal zone (hit #%u): keeping direction %s\n",
-                               consecutive_metal_hits,
-                               (chosen_dir == TURN_DIR_RIGHT) ? "RIGHT" : "LEFT");
+                        ESP_LOGI(TAG, "Same metal zone (hit #%u): keeping direction %s",
+                                 (unsigned)consecutive_metal_hits,
+                                 (chosen_dir == TURN_DIR_RIGHT) ? "RIGHT" : "LEFT");
                     } else {
                         float left_min = (latest_distances[0] < latest_distances[1]) ? latest_distances[0] : latest_distances[1];
                         float right_min = (latest_distances[2] < latest_distances[3]) ? latest_distances[2] : latest_distances[3];
@@ -231,11 +237,10 @@ static void navigation_task(void *pvParameters)
                         chosen_dir = (left_min < right_min) ? TURN_DIR_RIGHT : TURN_DIR_LEFT;
                         last_metal_turn_dir = chosen_dir;
                         consecutive_metal_hits = 1;
-                        printf(">>> New metal zone: turning %s (L:%.1f R:%.1f)\n",
-                               (chosen_dir == TURN_DIR_RIGHT) ? "RIGHT" : "LEFT",
-                               left_min, right_min);
+                        ESP_LOGI(TAG, "New metal zone: turning %s (L:%.1f R:%.1f)",
+                                 (chosen_dir == TURN_DIR_RIGHT) ? "RIGHT" : "LEFT",
+                                 left_min, right_min);
                     }
-                    fflush(stdout);
 
                     if (chosen_dir == TURN_DIR_RIGHT) {
                         turn_right();
@@ -253,8 +258,7 @@ static void navigation_task(void *pvParameters)
                 if (maneuver_expired) {
                     maneuver_deadline_us = 0;
                     last_metal_clear_ms = esp_timer_get_time() / 1000ULL;
-                    printf(">>> Maneuver complete. Moving forward.\n");
-                    fflush(stdout);
+                    ESP_LOGI(TAG, "Maneuver complete. Moving forward.");
                     forward();
                     current_state = STATE_FORWARD;
                 }
@@ -264,8 +268,7 @@ static void navigation_task(void *pvParameters)
                 if (metal_detected) {
                     enter_metal_alert(evt.metal.difference);
                 } else if (fresh_sonar && !any_obstacle(latest_distances)) {
-                    printf(">>> Path is clear. Resuming forward motion.\n");
-                    fflush(stdout);
+                    ESP_LOGI(TAG, "Path is clear. Resuming forward motion.");
                     forward();
                     current_state = STATE_FORWARD;
                 }
