@@ -18,7 +18,12 @@ typedef struct {
 
 /** @brief Configure the coil output, ADC input, and buzzer before calibration or startup. */
 void metal_detector_init(void);
-/** @brief Measure the baseline ADC reading. Keep metal away from the coil during calibration. */
+/**
+ * @brief Establish the initial ADC baseline by averaging 100 measurements.
+ *
+ * Each measurement uses the lowest of five ADC readings.
+ * Keep metal away from the coil during calibration.
+ */
 void metal_detector_calibrate(void);
 /**
  * @brief Calibrate the detector and start its FreeRTOS task after initialization.

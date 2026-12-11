@@ -18,5 +18,4 @@ GENERATE_HTML          = YES
 GENERATE_LATEX         = NO
 HAVE_DOT               = NO
 WARN_AS_ERROR          = YES
-# Generate the main.c overview without requiring docs for its internal types.
 WARN_IF_UNDOCUMENTED   = NO
