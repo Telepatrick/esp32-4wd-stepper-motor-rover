@@ -16,7 +16,7 @@ cd esp32-4wd-stepper-motor-rover
 pio run -e esp32dev
 ```
 
-Для завантаження прошивки на плату ревізії A під’єднайте USB–UART адаптер із логічними рівнями 3,3 В до J12 і подайте живлення через штатний стабілізований вхід 5 В. Утримуючи **BOOT**, натисніть і відпустіть **RESET**, потім відпустіть **BOOT**. Розпінування наведено в [документації плати](hardware/4WD-Rover-Rev-A/README.md#power-and-programming).
+Для завантаження прошивки на плату ревізії A під’єднайте USB–UART адаптер із логічними рівнями 3,3 В до J12 і подайте живлення через штатний стабілізований вхід 5 В. Утримуючи **BOOT**, натисніть і відпустіть **RESET**, потім відпустіть **BOOT**.
 
 ```bash
 pio run -e esp32dev -t upload
@@ -55,7 +55,7 @@ pio device monitor -e esp32dev_debug
 - [Вихідний проєкт KiCad ревізії A](hardware/4WD-Rover-Rev-A/4WD-Rover.kicad_pro).
 - Gerber-файли для виготовлення плати та перелік компонентів (BOM) для її складання будуть доступні в [релізах проєкту](https://github.com/Telepatrick/esp32-4wd-stepper-motor-rover/releases).
 - [Матеріали захисту проєкту (PDF)](assets/%D0%97%D0%B0%D1%85%D0%B8%D1%81%D1%82%20%D0%BF%D1%80%D0%BE%D1%94%D0%BA%D1%82%D1%83%20-%20ESP32%204WD%20Rover.pdf).
-- Технічні описи компонентів [ESP32-WROOM-32E](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf), [DRV8825](https://www.ti.com/lit/ds/symlink/drv8825.pdf) і [US-100 (PDF)](https://cdn-learn.adafruit.com/assets/assets/000/122/944/original/ultrasonic-sonar-module-us-100.pdf).
+- Технічні описи компонентів [ESP32-WROOM-32E](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf), [AP7361C-33E-13](https://www.diodes.com/datasheet/download/AP7361C.pdf), [DRV8825](https://www.ti.com/lit/ds/symlink/drv8825.pdf), [Nema 17 stepper](https://www.ato.com/Content/doc/nema-17-stepper-motor-specs.pdf), [US-100](https://cdn-learn.adafruit.com/assets/assets/000/122/944/original/ultrasonic-sonar-module-us-100.pdf).
 
 ### Довідник API прошивки
 
