@@ -92,6 +92,9 @@ pio device monitor -e esp32dev_debug
 
 ![Рендер друкованої плати Revision A](assets/4WD%20Rover%20Revision%20A%20PCB%20render.png)
 
+### Відеодемонстрація
+[![Відеодемонстрація](https://img.youtube.com/vi/D4Rpl0Xfghk/maxresdefault.jpg)](https://youtube.com/D4Rpl0Xfghk)
+
 ## Автор
 
 [Telepatrick](https://github.com/Telepatrick)
